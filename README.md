@@ -55,6 +55,8 @@ you review is the real one. Only the sending is queued.
   disables the send button
 - TinyMCE editor, self-hosted (no API key, no CDN, works offline)
 - `{{ name }}` in the subject or body is replaced with each recipient's name
+- Optional **file attachments**, sent to every recipient (see
+  [Attachments](#attachments))
 
 ### Queued sending with retries
 
@@ -260,6 +262,38 @@ Message:  Hi {{ name }}, thanks for signing up.
 
 Ada Lovelace receives *"Welcome Ada Lovelace!"*.
 
+Optionally pick one or more **Attachments**. The same files go to every
+recipient.
+
+#### Attachments
+
+| Limit | Value |
+|---|---|
+| Files per message | 5 |
+| Size per file | 10 MB |
+| Combined size | 10 MB |
+| Allowed types | `pdf doc docx xls xlsx csv ppt pptx txt rtf odt ods odp jpg jpeg png gif webp zip` |
+
+- The limits shown on the compose page are the **effective** ones: the lower of
+  the app's limits and PHP's `upload_max_filesize` / `post_max_size`. Homebrew
+  PHP ships with `upload_max_filesize = 2M` and `post_max_size = 8M`. To get
+  the full 10 MB, set both in `php.ini` (`php --ini` shows which file), e.g.
+  `upload_max_filesize = 12M` and `post_max_size = 16M`, then restart the
+  server.
+- Sizes are checked in the browser before upload as well. A request larger than
+  `post_max_size` is thrown away whole by PHP, and the message you wrote would
+  be lost with it.
+- Types are an allowlist, not a blocklist. Gmail and most corporate relays
+  reject executables and scripts, and that would fail every recipient in the
+  batch.
+- 10 MB is kept well below the 25 MB per-message limit most providers set,
+  because base64 encoding adds about a third to each file in transit.
+- **On Vercel** a request body is capped at 4.5 MB by the platform, so the
+  combined attachments there must stay under about 4 MB.
+- Attachments are stored when you click send, not before. A failed validation
+  means choosing the files again.
+- The report page lists the batch's attachments.
+
 ### 5. Send
 
 Click **SEND BULK EMAIL**. Jobs are queued and the batch flips to
@@ -346,10 +380,11 @@ Upload  ──► parse synchronously ──► draft batch + one log row per fi
 Compose ──► subject + body ────────────────►│
                                             │
 Send    ──► claim batch atomically ─────────► status = processing
+            + store attachments (same transaction)
             queue 1 job per pending row
                                             │
 Worker  ──► per job: build transport from the active SMTP profile
-            substitute {{ name }}, send
+            substitute {{ name }}, attach the batch's files, send
               ├─ success  → log sent,   sent_count++,   pending_count--
               ├─ failure  → attempts++, remark recorded, retry (10s/30s/60s)
               └─ 3 fails  → log failed, failed_count++, pending_count--
@@ -441,6 +476,20 @@ Three decisions worth knowing:
 
 **`email_logs`** — `batch_id` (FK, cascade delete), `name`, `email`, `status`
 (`pending` / `sent` / `failed`), `attempts`, `remarks`, `sent_at`.
+
+**`email_attachments`** — `batch_id` (FK, cascade delete), `file_name`,
+`mime_type`, `size` (bytes).
+
+**`email_attachment_parts`** — `attachment_id` (FK, cascade delete), `seq`,
+`data` (base64 of up to 512 KB of the file; unique on `attachment_id, seq`).
+
+Attachments are stored in the database, not on disk. On a serverless host the
+filesystem belongs to one instance, so a file saved by the send request would
+not exist for the later request that drains the queue, and every recipient
+would fail. Each file is split into parts so that no single INSERT comes near
+MySQL's `max_allowed_packet` (4 MB by default on 5.7). Using `longText` with
+base64 behaves the same on MySQL, MariaDB and SQLite, which binary columns do
+not.
 
 ---
 
@@ -537,6 +586,15 @@ UPDATE users SET is_admin = 1 WHERE email = 'them@example.com';
 `php artisan config:clear`. New rows use it immediately; rows written under the
 old setting keep their old values unless you shift them.
 
+**"The attachment … could not be uploaded."**
+The file is larger than PHP's `upload_max_filesize`. Raise it, and
+`post_max_size`, in `php.ini`. See [Attachments](#attachments).
+
+**A 413 "Content Too Large" page after clicking send.**
+The whole request was larger than `post_max_size`, so PHP discarded it before
+the app saw it. The browser check normally catches this first. Raise
+`post_max_size` or attach smaller files.
+
 **Changed the SMTP profile but mail still uses the old one.**
 Only if your worker predates this fix — restart `queue:work`. Current code
 purges the cached mailer on every reconfigure.
@@ -555,5 +613,10 @@ purges the cached mailer on every reconfigure.
   the reason appears in the report, but the batch will not finish sending.
 - There is no open/click tracking, unsubscribe handling, or bounce processing.
   This is a sender, not a full campaign platform.
+- Each job reads its batch's attachments from the database, so a
+  10,000-recipient batch with a 5 MB file reads that file 10,000 times. That
+  is fine for a database on the same host and slower against a remote one.
+- Attachments are the same for every recipient. There are no per-recipient
+  files and no `{{ name }}` substitution inside them.
 - Sending is not rate-limited. If your provider caps throughput, control it
   with worker concurrency (`queue:work --sleep`) or provider-side limits.

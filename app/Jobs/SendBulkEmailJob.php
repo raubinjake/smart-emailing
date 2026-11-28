@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Mail\BulkEmailMessage;
+use App\Models\EmailAttachment;
 use App\Models\EmailBatch;
 use App\Models\EmailLog;
 use App\Services\DynamicMailerService;
@@ -10,6 +11,7 @@ use App\Support\SmtpFailureReason;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
+use Illuminate\Mail\Mailables\Attachment;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\DB;
@@ -69,6 +71,7 @@ class SendBulkEmailJob implements ShouldQueue
                 ->send(new BulkEmailMessage(
                     $this->substitute($batch->subject, $log->name),
                     $this->substitute($batch->body, $log->name),
+                    $this->attachmentsFor($batch),
                 ));
 
             $log->update([
@@ -137,6 +140,23 @@ class SendBulkEmailJob implements ShouldQueue
         if ($fresh !== null && $fresh->pending_count === 0) {
             $fresh->update(['status' => EmailBatch::STATUS_COMPLETED]);
         }
+    }
+
+    /**
+     * The batch's stored files as mail attachments.
+     *
+     * @param  EmailBatch  $batch  the batch being sent
+     * @return array<int, Attachment>
+     */
+    private function attachmentsFor(EmailBatch $batch): array
+    {
+        return $batch->attachments()
+            ->get()
+            ->map(fn (EmailAttachment $file) => Attachment::fromData(
+                fn () => $file->contents(),
+                $file->file_name,
+            )->withMime($file->mime_type))
+            ->all();
     }
 
     /**

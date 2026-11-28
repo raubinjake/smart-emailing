@@ -818,6 +818,11 @@ img {
     color: var(--ink-faint);
 }
 
+.field__hint--error {
+    color: var(--bad);
+    font-weight: 500;
+}
+
 .input,
 .select,
 .textarea {

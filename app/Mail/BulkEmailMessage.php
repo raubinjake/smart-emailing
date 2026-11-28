@@ -4,6 +4,7 @@ namespace App\Mail;
 
 use Illuminate\Bus\Queueable;
 use Illuminate\Mail\Mailable;
+use Illuminate\Mail\Mailables\Attachment;
 use Illuminate\Mail\Mailables\Content;
 use Illuminate\Mail\Mailables\Envelope;
 use Illuminate\Queue\SerializesModels;
@@ -18,10 +19,12 @@ class BulkEmailMessage extends Mailable
     /**
      * @param  string  $subjectLine  the rendered subject
      * @param  string  $bodyHtml     the rendered HTML body
+     * @param  array<int, Attachment>  $attachedFiles  files sent with the message
      */
     public function __construct(
         public string $subjectLine,
         public string $bodyHtml,
+        protected array $attachedFiles = [],
     ) {
     }
 
@@ -36,5 +39,13 @@ class BulkEmailMessage extends Mailable
             view: 'emails.bulk',
             with: ['bodyHtml' => $this->bodyHtml],
         );
+    }
+
+    /**
+     * @return array<int, Attachment>
+     */
+    public function attachments(): array
+    {
+        return $this->attachedFiles;
     }
 }

@@ -4,7 +4,12 @@
 @section('shell-class', 'shell--wide-form')
 
 @section('content')
-    @php $nothingToSend = $batch->pending_count === 0; @endphp
+    @use('App\Support\AttachmentLimits')
+    @php
+        $nothingToSend = $batch->pending_count === 0;
+        $fileLimit     = AttachmentLimits::fileBytes();
+        $totalLimit    = AttachmentLimits::totalBytes();
+    @endphp
 
     <div class="page-head">
         <div>
@@ -54,7 +59,8 @@
                 </div>
             @endif
 
-            <form method="POST" action="{{ route('batches.send', $batch) }}">
+            <form method="POST" action="{{ route('batches.send', $batch) }}" enctype="multipart/form-data"
+                  id="compose-form">
                 @csrf
 
                 <div class="field">
@@ -70,6 +76,22 @@
                         Use @{{ name }} anywhere in the subject or message and it is replaced with
                         each recipient's name.
                     </p>
+                </div>
+
+                <div class="field">
+                    <label for="attachments" class="field__label">Attachments (optional)</label>
+                    <input type="file" class="input" id="attachments" name="attachments[]" multiple
+                           accept="{{ collect(AttachmentLimits::EXTENSIONS)->map(fn ($e) => '.' . $e)->implode(',') }}"
+                           data-max-files="{{ AttachmentLimits::MAX_FILES }}"
+                           data-max-file="{{ $fileLimit }}"
+                           data-max-total="{{ $totalLimit }}">
+                    <p class="field__hint">
+                        Sent to every recipient. Up to {{ AttachmentLimits::MAX_FILES }} files,
+                        {{ AttachmentLimits::human($fileLimit) }} each,
+                        {{ AttachmentLimits::human($totalLimit) }} combined.
+                        PDF, Office documents, images, text and ZIP.
+                    </p>
+                    <p class="field__hint field__hint--error" id="attachments-error" role="alert" hidden></p>
                 </div>
 
                 <div class="form-actions">
@@ -103,5 +125,51 @@
             toolbar: 'undo redo | blocks | bold italic forecolor | alignleft aligncenter alignright alignjustify | bullist numlist outdent indent | link image | code',
             content_style: "body { font-family: 'Instrument Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; font-size: 14px; line-height: 1.5; color: #0F172A; }",
         });
+
+        // Check attachment sizes before upload: a request over PHP's
+        // post_max_size is discarded whole, and the admin would lose the
+        // message they just wrote. The server re-validates regardless.
+        (function () {
+            const input = document.getElementById('attachments');
+            const error = document.getElementById('attachments-error');
+            const form  = document.getElementById('compose-form');
+            const maxFiles = Number(input.dataset.maxFiles);
+            const maxFile  = Number(input.dataset.maxFile);
+            const maxTotal = Number(input.dataset.maxTotal);
+            const human = (b) => b >= 1048576
+                ? (Math.round(b / 104857.6) / 10) + ' MB'
+                : Math.max(1, Math.round(b / 1024)) + ' KB';
+
+            function problem() {
+                const files = Array.from(input.files);
+                if (files.length > maxFiles) {
+                    return 'You can attach at most ' + maxFiles + ' files.';
+                }
+                const big = files.find((f) => f.size > maxFile);
+                if (big) {
+                    return '"' + big.name + '" is ' + human(big.size) + '; the limit per file is ' + human(maxFile) + '.';
+                }
+                const total = files.reduce((sum, f) => sum + f.size, 0);
+                if (total > maxTotal) {
+                    return 'The attachments add up to ' + human(total) + '; the combined limit is ' + human(maxTotal) + '.';
+                }
+                return '';
+            }
+
+            function check() {
+                const message = problem();
+                error.textContent = message;
+                error.hidden = message === '';
+                return message === '';
+            }
+
+            input.addEventListener('change', check);
+            form.addEventListener('submit', (event) => {
+                if (! check()) {
+                    event.preventDefault();
+                    input.focus();
+                }
+            });
+        })();
     </script>
 @endpush

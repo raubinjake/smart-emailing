@@ -38,6 +38,14 @@ class EmailBatch extends Model
     }
 
     /**
+     * Files sent with every recipient's message.
+     */
+    public function attachments(): HasMany
+    {
+        return $this->hasMany(EmailAttachment::class, 'batch_id')->orderBy('id');
+    }
+
+    /**
      * Percentage of the whole file that was delivered, to one decimal place.
      */
     public function successRate(): float

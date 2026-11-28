@@ -19,6 +19,21 @@
         </div>
     </div>
 
+    @if ($attachments->isNotEmpty())
+        <div class="notice">
+            <div class="notice__body">
+                <strong>{{ $attachments->count() }} {{ \Illuminate\Support\Str::plural('attachment', $attachments->count()) }}</strong>
+                sent with every message:
+                <ul class="notice__list">
+                    @foreach ($attachments as $file)
+                        <li><span class="mono">{{ $file->file_name }}</span>
+                            <span class="muted small">&middot; {{ \App\Support\AttachmentLimits::human($file->size) }}</span></li>
+                    @endforeach
+                </ul>
+            </div>
+        </div>
+    @endif
+
     <div class="stats">
         <div class="stat">
             <span class="stat__label">Recipients</span>
